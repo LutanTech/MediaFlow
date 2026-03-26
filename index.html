@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MediaFlow Pro Studio</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #020617; color: #f8fafc; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+        
+        .ruler { height: 32px; background: #0f172a; border-bottom: 1px solid #1e293b; position: relative; z-index: 40; }
+        .timeline-area { background-image: linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px); }
+        .lane { height: 80px; border-bottom: 1px solid rgba(255,255,255,0.05); position: relative; display: flex; align-items: center; }
+        
+        .clip-item { 
+            position: absolute; 
+            height: 64px;
+            border-radius: 6px; 
+            cursor: grab; 
+            z-index: 10; 
+            border: 1px solid rgba(99, 102, 241, 0.4); 
+            background: rgba(79, 70, 229, 0.15); 
+            overflow: hidden; 
+            backdrop-filter: blur(4px);
+            user-select: none;
+        }
+        
+        .clip-item.selected { border: 2px solid #818cf8; background-color: rgba(99, 102, 241, 0.3) !important; }
+        
+        .trim-handle {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 10px;
+            background: rgba(129, 140, 248, 0.2);
+            cursor: ew-resize;
+            z-index: 30;
+            transition: background 0.2s;
+        }
+        .trim-handle-left { left: 0; }
+        .trim-handle-right { right: 0; }
+        .trim-handle:hover { background: rgba(129, 140, 248, 0.6); }
+
+        canvas.waveform { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0.6; }
+
+        .playhead { pointer-events: none; z-index: 100; position: absolute; top: 0; bottom: 0; width: 2px; background: #f43f5e; }
+        .playhead-cap { position: absolute; top: 0; left: -6px; width: 14px; height: 14px; background: #f43f5e; clip-path: polygon(0% 0%, 100% 0%, 100% 70%, 50% 100%, 0% 70%); }
+
+        #context-menu {
+            position: fixed;
+            z-index: 1000;
+            display: none;
+            background: #1e293b;
+            border: 1px solid #334155;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+            border-radius: 8px;
+            padding: 8px;
+            min-width: 200px;
+        }
+
+        .menu-item { padding: 8px 12px; font-size: 12px; cursor: pointer; border-radius: 4px; display: flex; align-items: center; gap: 8px; color: #cbd5e1; }
+        .menu-item:hover { background: #334155; color: white; }
+        .menu-item.danger:hover { background: #ef4444; color: white; }
+
+        input[type=range] { accent-color: #6366f1; }
+        .folder-item.active { background-color: rgba(99, 102, 241, 0.2); border-color: #6366f1; }
+    </style>
+</head>
+<body>
+    <header class="h-14 border-b border-slate-800 flex items-center justify-between px-6 bg-[#0f172a] shrink-0">
+        <div class="flex items-center gap-4">
+            <div class="bg-indigo-600 p-1.5 rounded-lg text-white"><i data-lucide="waves"></i></div>
+            <h1 class="text-sm font-extrabold tracking-widest text-indigo-100 uppercase">Studio One</h1>
+        </div>
+        <div class="flex items-center gap-4 bg-slate-900/50 px-4 py-1.5 rounded-full border border-slate-800">
+            <div class="flex items-center gap-2 pr-4 border-r border-slate-800 mr-2">
+                <button onclick="undo()" class="p-1 hover:text-white text-slate-500 transition-colors" title="Undo (Ctrl+Z)"><i data-lucide="undo-2" class="w-4 h-4"></i></button>
+                <button onclick="redo()" class="p-1 hover:text-white text-slate-500 transition-colors" title="Redo (Ctrl+Y)"><i data-lucide="redo-2" class="w-4 h-4"></i></button>
+            </div>
+            <i data-lucide="zoom-out" class="w-3 h-3 text-slate-500"></i>
+            <input type="range" id="zoom-slider" min="20" max="600" value="100" class="w-32 h-1.5 rounded-lg appearance-none cursor-pointer bg-slate-700">
+            <i data-lucide="zoom-in" class="w-3 h-3 text-slate-500"></i>
+        </div>
+        <div class="flex items-center gap-4">
+            <div id="save-indicator" class="flex items-center gap-2 px-3 py-1 bg-slate-800/50 rounded-full text-[10px] font-bold text-slate-400 opacity-0 transition-opacity">
+                <i data-lucide="refresh-cw" class="w-3 h-3 animate-spin text-indigo-400"></i> SAVING...
+            </div>
+            <button onclick="exportMix()" class="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-md text-xs font-bold transition-all shadow-lg shadow-indigo-900/20">
+                <i data-lucide="download" class="w-4 h-4"></i> Export
+            </button>
+        </div>
+    </header>
+
+    <div class="flex flex-1 overflow-hidden">
+        <aside class="w-72 border-r border-slate-800 flex flex-col bg-[#020617] shrink-0">
+            <div class="p-4 space-y-4">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-[10px] font-black uppercase tracking-widest text-slate-500">Assets</h3>
+                    <button onclick="createNewFolder()" class="p-1 hover:bg-slate-800 rounded text-indigo-400"><i data-lucide="folder-plus" class="w-4 h-4"></i></button>
+                </div>
+                <div id="folder-list" class="space-y-1 max-h-48 overflow-y-auto"></div>
+                <div class="pt-4 border-t border-slate-800">
+                    <label class="w-full flex items-center justify-center gap-2 px-4 py-3 bg-slate-900 border border-slate-800 text-slate-400 rounded-lg cursor-pointer hover:bg-slate-800 transition-all border-dashed">
+                        <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                        <span class="text-xs font-bold">Import Audio</span>
+                        <input type="file" id="file-input" class="hidden" accept="audio/*">
+                    </label>
+                </div>
+            </div>
+            <div class="flex-1 overflow-y-auto p-4 space-y-2 border-t border-slate-800" id="asset-list"></div>
+        </aside>
+
+        <main class="flex-1 flex flex-col overflow-hidden relative">
+            <div class="h-14 bg-[#0f172a] flex items-center justify-between px-8 border-b border-slate-800 z-50">
+                <div id="current-time-display" class="text-2xl font-mono text-indigo-400 tabular-nums font-bold tracking-tight">00:00:00</div>
+                <div class="flex items-center gap-6">
+                    <button onclick="resetTimeline()" class="p-2 text-slate-400 hover:text-white"><i data-lucide="rewind" class="w-6 h-6"></i></button>
+                    <button id="play-btn" class="w-12 h-12 flex items-center justify-center bg-indigo-500 text-white rounded-full hover:bg-indigo-400 hover:scale-105 transition-all">
+                        <i id="play-icon" data-lucide="play" class="w-6 h-6 fill-current"></i>
+                    </button>
+                </div>
+                <div class="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Timeline</div>
+            </div>
+            <div id="timeline-viewport" class="flex-1 overflow-auto relative timeline-area" onmousedown="handleTimelineClick(event)">
+                <div class="ruler min-w-full" id="ruler"></div>
+                <div id="playhead" class="playhead"><div class="playhead-cap"></div></div>
+                <div id="lanes-container" class="min-w-full flex flex-col"></div>
+            </div>
+        </main>
+    </div>
+
+    <div id="context-menu">
+        <div class="px-3 py-2 border-b border-slate-700 mb-2">
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-[10px] font-bold text-slate-500 uppercase">Volume</span>
+                <span id="volume-val" class="text-[10px] font-mono text-indigo-400">100%</span>
+            </div>
+            <input type="range" id="clip-volume" min="0" max="200" value="100" class="w-full h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+        </div>
+        <div class="menu-item" onclick="handleSplit()">
+            <i data-lucide="scissors" class="w-4 h-4"></i> Split Clip at Playhead
+        </div>
+        <div class="menu-item" onclick="handleDuplicate()">
+            <i data-lucide="copy" class="w-4 h-4"></i> Duplicate Clip
+        </div>
+        <div class="menu-item danger" onclick="handleDelete()">
+            <i data-lucide="trash-2" class="w-4 h-4"></i> Delete Clip
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = "http://localhost:5000";
+        let pixelsPerSecond = 100;
+        const LANE_HEIGHT = 80;
+        
+        let projectId = localStorage.getItem('last_project_id');
+        let projectData = {
+            folders: [{ id: 'default', name: 'Main Assets', assets: [] }],
+            activeFolderId: 'default',
+            lanes: [{ clips: [] }, { clips: [] }, { clips: [] }, { clips: [] }]
+        };
+
+        let history = [];
+        let historyIndex = -1;
+        
+        let audioCtx = null;
+        let isPlaying = false;
+        let currentTime = 0;
+        let playStartTime = 0;
+        let offsetAtPause = 0;
+        let activeSources = [];
+        let animationFrame;
+        let saveTimeout = null;
+        let audioBuffers = {};
+        let waveforms = {};
+        let contextTarget = null;
+
+        const lanesContainer = document.getElementById('lanes-container');
+        const playhead = document.getElementById('playhead');
+        const currentTimeDisplay = document.getElementById('current-time-display');
+        const timelineViewport = document.getElementById('timeline-viewport');
+        const contextMenu = document.getElementById('context-menu');
+        const zoomSlider = document.getElementById('zoom-slider');
+
+        async function init() {
+            lucide.createIcons();
+            if (!projectId) await createProject();
+            else await loadProject();
+            
+            saveHistory();
+            renderFolders();
+            renderTimeline();
+            updateRuler();
+            setupInteractions();
+            setupZooming();
+            setupKeyboardShortcuts();
+        }
+
+        function saveHistory() {
+            if (historyIndex < history.length - 1) {
+                history = history.slice(0, historyIndex + 1);
+            }
+            history.push(JSON.stringify(projectData));
+            if (history.length > 50) history.shift();
+            else historyIndex++;
+        }
+
+        function undo() {
+            if (historyIndex > 0) {
+                historyIndex--;
+                projectData = JSON.parse(history[historyIndex]);
+                refreshUI();
+                triggerSave();
+            }
+        }
+
+        function redo() {
+            if (historyIndex < history.length - 1) {
+                historyIndex++;
+                projectData = JSON.parse(history[historyIndex]);
+                refreshUI();
+                triggerSave();
+            }
+        }
+
+        function refreshUI() {
+            renderFolders();
+            renderTimeline();
+            updateRuler();
+            updatePlayheadVisuals();
+        }
+
+        function setupKeyboardShortcuts() {
+            window.addEventListener('keydown', (e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                    e.preventDefault();
+                    if (e.shiftKey) redo();
+                    else undo();
+                } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+                    e.preventDefault();
+                    redo();
+                }
+            });
+        }
+
+        function setupInteractions() {
+            let activeAction = null; 
+            let draggedEl = null;
+            let startX, startT, startD, startTS, startLaneIdx, clipAssetMaxDur;
+            let hasChanged = false;
+
+            document.addEventListener('mousedown', e => {
+                const clipEl = e.target.closest('.clip-item');
+                const handle = e.target.closest('.trim-handle');
+                
+                if (!clipEl || e.button !== 0) return;
+
+                draggedEl = clipEl;
+                startX = e.clientX;
+                startLaneIdx = parseInt(clipEl.dataset.laneIdx);
+                const clip = projectData.lanes[startLaneIdx].clips.find(c => c.id === clipEl.dataset.clipId);
+                startT = clip.startTime;
+                startD = clip.duration;
+                startTS = clip.trim_start || 0;
+                clipAssetMaxDur = audioBuffers[clip.assetId]?.duration || 3600;
+                hasChanged = false;
+
+                document.querySelectorAll('.clip-item').forEach(c => c.classList.remove('selected'));
+                clipEl.classList.add('selected');
+
+                if (handle) {
+                    activeAction = handle.classList.contains('trim-handle-left') ? 'trim-left' : 'trim-right';
+                    e.stopPropagation();
+                } else {
+                    activeAction = 'move';
+                }
+            });
+
+            document.addEventListener('mousemove', e => {
+                if (!draggedEl || !activeAction) return;
+
+                const deltaX = e.clientX - startX;
+                const deltaT = deltaX / pixelsPerSecond;
+                const clipId = draggedEl.dataset.clipId;
+                const laneIdx = parseInt(draggedEl.dataset.laneIdx);
+                const clip = projectData.lanes[laneIdx].clips.find(c => c.id === clipId);
+
+                if (Math.abs(deltaX) > 1) hasChanged = true;
+
+                if (activeAction === 'move') {
+                    clip.startTime = Math.max(0, startT + deltaT);
+                    const timelineRect = lanesContainer.getBoundingClientRect();
+                    const hoverLaneIdx = Math.floor((e.clientY - timelineRect.top) / LANE_HEIGHT);
+                    
+                    if (hoverLaneIdx >= 0 && hoverLaneIdx < projectData.lanes.length && hoverLaneIdx !== laneIdx) {
+                        const clipIdx = projectData.lanes[laneIdx].clips.findIndex(c => c.id === clipId);
+                        projectData.lanes[laneIdx].clips.splice(clipIdx, 1);
+                        projectData.lanes[hoverLaneIdx].clips.push(clip);
+                        draggedEl.dataset.laneIdx = hoverLaneIdx;
+                        startX = e.clientX;
+                        startT = clip.startTime;
+                    }
+                } else if (activeAction === 'trim-left') {
+                    let move = deltaT;
+                    if (startTS + move < 0) move = -startTS;
+                    if (startD - move < 0.1) move = startD - 0.1;
+
+                    clip.startTime = startT + move;
+                    clip.duration = startD - move;
+                    clip.trim_start = startTS + move;
+                } else if (activeAction === 'trim-right') {
+                    let newDur = startD + deltaT;
+                    if (startTS + newDur > clipAssetMaxDur) newDur = clipAssetMaxDur - startTS;
+                    clip.duration = Math.max(0.1, newDur);
+                }
+
+                renderTimeline();
+                updateRuler();
+            });
+
+            document.addEventListener('mouseup', () => { 
+                if (draggedEl && activeAction && hasChanged) {
+                    saveHistory();
+                    triggerSave();
+                }
+                draggedEl = null; 
+                activeAction = null; 
+            });
+
+            window.addEventListener('contextmenu', e => {
+                const clipEl = e.target.closest('.clip-item');
+                if (clipEl) {
+                    e.preventDefault();
+                    const laneIdx = parseInt(clipEl.dataset.laneIdx);
+                    const clip = projectData.lanes[laneIdx].clips.find(c => c.id === clipEl.dataset.clipId);
+                    contextTarget = { id: clipEl.dataset.clipId, laneIdx };
+                    
+                    const volInput = document.getElementById('clip-volume');
+                    volInput.value = (clip.volume || 1) * 100;
+                    document.getElementById('volume-val').innerText = Math.round(volInput.value) + '%';
+                    
+                    contextMenu.style.top = `${e.clientY}px`;
+                    contextMenu.style.left = `${e.clientX}px`;
+                    contextMenu.style.display = 'block';
+                }
+            });
+
+            document.getElementById('clip-volume').onchange = (e) => {
+                if (!contextTarget) return;
+                saveHistory();
+                triggerSave();
+            };
+
+            document.getElementById('clip-volume').oninput = (e) => {
+                if (!contextTarget) return;
+                const val = parseInt(e.target.value);
+                const clip = projectData.lanes[contextTarget.laneIdx].clips.find(c => c.id === contextTarget.id);
+                clip.volume = val / 100;
+                document.getElementById('volume-val').innerText = val + '%';
+            };
+        }
+
+        function handleSplit() {
+            if (!contextTarget) return;
+            const clip = projectData.lanes[contextTarget.laneIdx].clips.find(c => c.id === contextTarget.id);
+            if (currentTime > clip.startTime && currentTime < clip.startTime + clip.duration) {
+                const splitPointInClip = currentTime - clip.startTime;
+                const secondHalf = {
+                    ...clip,
+                    id: crypto.randomUUID(),
+                    startTime: currentTime,
+                    duration: clip.duration - splitPointInClip,
+                    trim_start: (clip.trim_start || 0) + splitPointInClip
+                };
+                clip.duration = splitPointInClip;
+                projectData.lanes[contextTarget.laneIdx].clips.push(secondHalf);
+                saveHistory();
+                renderTimeline();
+                triggerSave();
+            }
+            contextMenu.style.display = 'none';
+        }
+
+        function handleDuplicate() {
+            if (!contextTarget) return;
+            const source = projectData.lanes[contextTarget.laneIdx].clips.find(c => c.id === contextTarget.id);
+            const copy = { ...source, id: crypto.randomUUID(), startTime: source.startTime + source.duration };
+            projectData.lanes[contextTarget.laneIdx].clips.push(copy);
+            saveHistory();
+            renderTimeline();
+            triggerSave();
+            contextMenu.style.display = 'none';
+        }
+
+        function handleDelete() {
+            if (!contextTarget) return;
+            const idx = projectData.lanes[contextTarget.laneIdx].clips.findIndex(c => c.id === contextTarget.id);
+            if (idx !== -1) {
+                projectData.lanes[contextTarget.laneIdx].clips.splice(idx, 1);
+                saveHistory();
+                renderTimeline();
+                triggerSave();
+            }
+            contextMenu.style.display = 'none';
+        }
+
+        function setupZooming() {
+            zoomSlider.oninput = (e) => {
+                pixelsPerSecond = parseInt(e.target.value);
+                updateRuler();
+                renderTimeline();
+                updatePlayheadVisuals();
+            };
+        }
+
+        async function createProject() {
+            const res = await fetch(`${API_BASE}/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: "Session" }) });
+            const data = await res.json();
+            projectId = data.id;
+            localStorage.setItem('last_project_id', projectId);
+        }
+
+        async function loadProject() {
+            try {
+                const res = await fetch(`${API_BASE}/projects/${projectId}`);
+                const data = await res.json();
+                if (data.state) {
+                    projectData = data.state;
+                    projectData.folders.forEach(f => f.assets.forEach(a => loadAudioBuffer(a.id)));
+                }
+            } catch (e) { createProject(); }
+        }
+
+        function triggerSave() {
+            if (saveTimeout) clearTimeout(saveTimeout);
+            document.getElementById('save-indicator').style.opacity = '1';
+            saveTimeout = setTimeout(async () => {
+                try {
+                    await fetch(`${API_BASE}/projects/${projectId}/state`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: projectData }) });
+                } catch (e) {}
+                document.getElementById('save-indicator').style.opacity = '0';
+            }, 2000);
+        }
+
+        async function loadAudioBuffer(assetId) {
+            if (audioBuffers[assetId]) return;
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const res = await fetch(`${API_BASE}/download/${assetId}`);
+            const buffer = await audioCtx.decodeAudioData(await res.arrayBuffer());
+            audioBuffers[assetId] = buffer;
+            generateWaveform(assetId, buffer);
+            renderTimeline();
+        }
+
+        function generateWaveform(id, buffer) {
+            const data = buffer.getChannelData(0);
+            const peaks = 1000, step = Math.floor(data.length / peaks), result = [];
+            for (let i = 0; i < peaks; i++) {
+                let min = 1, max = -1;
+                for (let j = 0; j < step; j++) {
+                    const v = data[(i * step) + j];
+                    if (v < min) min = v; if (v > max) max = v;
+                }
+                result.push([min, max]);
+            }
+            waveforms[id] = result;
+        }
+
+        function updateRuler() {
+            const ruler = document.getElementById('ruler');
+            ruler.innerHTML = '';
+            const maxDuration = Math.max(60, getTotalDuration() + 60);
+            const totalWidth = maxDuration * pixelsPerSecond;
+            ruler.style.width = totalWidth + 'px';
+            lanesContainer.style.width = totalWidth + 'px';
+            const interval = pixelsPerSecond < 50 ? 10 : 1;
+            for(let i=0; i < maxDuration; i+=interval) {
+                const m = document.createElement('div');
+                m.className = 'absolute border-l border-slate-800 h-full pointer-events-none';
+                m.style.left = (i * pixelsPerSecond) + 'px';
+                m.innerHTML = `<span class="absolute top-1 left-1 text-[9px] text-slate-500 font-bold">${formatTime(i)}</span>`;
+                ruler.appendChild(m);
+            }
+        }
+
+        function renderTimeline() {
+            lanesContainer.innerHTML = '';
+            projectData.lanes.forEach((lane, lIdx) => {
+                const laneEl = document.createElement('div');
+                laneEl.className = 'lane';
+                laneEl.dataset.laneIdx = lIdx;
+                lane.clips.forEach(clip => {
+                    const el = document.createElement('div');
+                    el.className = 'clip-item';
+                    el.style.left = (clip.startTime * pixelsPerSecond) + 'px';
+                    el.style.width = (clip.duration * pixelsPerSecond) + 'px';
+                    el.dataset.clipId = clip.id;
+                    el.dataset.laneIdx = lIdx;
+                    el.innerHTML = `
+                        <div class="trim-handle trim-handle-left"></div>
+                        <canvas class="waveform"></canvas>
+                        <div class="relative z-10 px-2 py-1 text-[9px] font-black uppercase truncate mix-blend-difference">${clip.name}</div>
+                        <div class="trim-handle trim-handle-right"></div>
+                    `;
+                    setTimeout(() => drawClipWaveform(el.querySelector('canvas'), clip), 0);
+                    laneEl.appendChild(el);
+                });
+                lanesContainer.appendChild(laneEl);
+            });
+        }
+
+        function drawClipWaveform(canvas, clip) {
+            const fullData = waveforms[clip.assetId];
+            const buffer = audioBuffers[clip.assetId];
+            if (!fullData || !canvas || !buffer) return;
+            
+            const ctx = canvas.getContext('2d');
+            canvas.width = canvas.offsetWidth; 
+            canvas.height = canvas.offsetHeight;
+            
+            const trimStart = clip.trim_start || 0;
+            const clipDur = clip.duration;
+            const assetDur = buffer.duration;
+            
+            const startIdx = Math.floor((trimStart / assetDur) * fullData.length);
+            const endIdx = Math.floor(((trimStart + clipDur) / assetDur) * fullData.length);
+            const subData = fullData.slice(startIdx, endIdx);
+            
+            const mid = canvas.height / 2;
+            const barW = canvas.width / subData.length;
+            ctx.fillStyle = '#6366f1';
+            subData.forEach((v, i) => { 
+                const h = (v[1] - v[0]) * mid;
+                ctx.fillRect(i * barW, mid - h/2, Math.max(1, barW), h); 
+            });
+        }
+
+        function formatTime(s) {
+            const mins = Math.floor(s/60), secs = Math.floor(s%60);
+            return `${mins.toString().padStart(2,'0')}:${secs.toString().padStart(2,'0')}`;
+        }
+
+        function getTotalDuration() {
+            let max = 0;
+            projectData.lanes.forEach(l => l.clips.forEach(c => max = Math.max(max, c.startTime + c.duration)));
+            return max;
+        }
+
+        function addAssetAtPlayhead(assetId, filename) {
+            const buffer = audioBuffers[assetId];
+            const clip = { id: crypto.randomUUID(), assetId, name: filename, startTime: currentTime, duration: buffer?.duration || 5, trim_start: 0, volume: 1 };
+            projectData.lanes[0].clips.push(clip);
+            saveHistory();
+            renderTimeline();
+            updateRuler();
+            triggerSave();
+        }
+
+        function handleTimelineClick(e) {
+            if (e.target.closest('.clip-item')) return;
+            const rect = timelineViewport.getBoundingClientRect();
+            currentTime = Math.max(0, (e.clientX - rect.left + timelineViewport.scrollLeft) / pixelsPerSecond);
+            updatePlayheadVisuals();
+            if (isPlaying) { stopAudio(); playStartTime = audioCtx.currentTime; offsetAtPause = currentTime; startAudio(); }
+            else { offsetAtPause = currentTime; }
+        }
+
+        function updatePlayheadVisuals() {
+            playhead.style.left = (currentTime * pixelsPerSecond) + 'px';
+            currentTimeDisplay.innerText = formatTime(currentTime);
+        }
+
+        async function togglePlayback() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') await audioCtx.resume();
+            if (isPlaying) {
+                isPlaying = false; stopAudio(); offsetAtPause = currentTime; cancelAnimationFrame(animationFrame);
+            } else {
+                isPlaying = true; playStartTime = audioCtx.currentTime; offsetAtPause = currentTime; startAudio();
+                requestAnimationFrame(tick);
+            }
+            document.getElementById('play-icon').setAttribute('data-lucide', isPlaying ? 'pause' : 'play');
+            lucide.createIcons();
+        }
+
+        function startAudio() {
+            projectData.lanes.forEach(lane => lane.clips.forEach(clip => {
+                const buffer = audioBuffers[clip.assetId];
+                if (!buffer) return;
+                const clipEnd = clip.startTime + clip.duration;
+                if (clipEnd > currentTime) {
+                    const source = audioCtx.createBufferSource();
+                    const gainNode = audioCtx.createGain();
+                    source.buffer = buffer;
+                    gainNode.gain.value = clip.volume || 1;
+                    source.connect(gainNode);
+                    gainNode.connect(audioCtx.destination);
+                    const offsetInFile = Math.max(0, currentTime - clip.startTime) + (clip.trim_start || 0);
+                    const delayToStart = Math.max(0, clip.startTime - currentTime);
+                    const actualPlayDur = Math.max(0, clip.duration - Math.max(0, currentTime - clip.startTime));
+                    if (actualPlayDur > 0) { 
+                        source.start(audioCtx.currentTime + delayToStart, offsetInFile, actualPlayDur); 
+                        activeSources.push(source); 
+                    }
+                }
+            }));
+        }
+
+        function stopAudio() { activeSources.forEach(s => { try { s.stop(); } catch(e){} }); activeSources = []; }
+
+        function tick() {
+            if (!isPlaying) return;
+            currentTime = offsetAtPause + (audioCtx.currentTime - playStartTime);
+            updatePlayheadVisuals();
+            animationFrame = requestAnimationFrame(tick);
+        }
+
+        function resetTimeline() { if (isPlaying) togglePlayback(); currentTime = 0; offsetAtPause = 0; updatePlayheadVisuals(); timelineViewport.scrollLeft = 0; }
+
+        async function exportMix() {
+            const totalDur = getTotalDuration();
+            if (totalDur <= 0) return;
+            const offlineCtx = new OfflineAudioContext(2, totalDur * 44100, 44100);
+            
+            for (const lane of projectData.lanes) {
+                for (const clip of lane.clips) {
+                    const buffer = audioBuffers[clip.assetId];
+                    if (!buffer) continue;
+                    const source = offlineCtx.createBufferSource();
+                    const gain = offlineCtx.createGain();
+                    source.buffer = buffer;
+                    gain.gain.value = clip.volume || 1;
+                    source.connect(gain);
+                    gain.connect(offlineCtx.destination);
+                    source.start(clip.startTime, clip.trim_start || 0, clip.duration);
+                }
+            }
+            
+            const renderedBuffer = await offlineCtx.startRendering();
+            const wavBlob = bufferToWav(renderedBuffer);
+            const url = URL.createObjectURL(wavBlob);
+            const a = document.createElement('a'); a.href = url; a.download = "mixdown.wav"; a.click();
+        }
+
+        function bufferToWav(abuffer) {
+            const numOfChan = abuffer.numberOfChannels,
+                length = abuffer.length * numOfChan * 2 + 44,
+                buffer = new ArrayBuffer(length),
+                view = new DataView(buffer),
+                channels = [];
+            let offset = 0, pos = 0;
+            const setUint16 = (data) => { view.setUint16(pos, data, true); pos += 2; };
+            const setUint32 = (data) => { view.setUint32(pos, data, true); pos += 4; };
+            setUint32(0x46464952); setUint32(length - 8); setUint32(0x45564157);
+            setUint32(0x20746d66); setUint32(16); setUint16(1); setUint16(numOfChan);
+            setUint32(abuffer.sampleRate); setUint32(abuffer.sampleRate * 2 * numOfChan);
+            setUint16(numOfChan * 2); setUint16(16); setUint32(0x61746164); setUint32(length - pos - 4);
+            for (let i = 0; i < abuffer.numberOfChannels; i++) channels.push(abuffer.getChannelData(i));
+            while (pos < length) {
+                for (let i = 0; i < numOfChan; i++) {
+                    let sample = Math.max(-1, Math.min(1, channels[i][offset]));
+                    sample = (sample < 0 ? sample * 0x8000 : sample * 0x7FFF);
+                    view.setInt16(pos, sample, true); pos += 2;
+                }
+                offset++;
+            }
+            return new Blob([buffer], { type: "audio/wav" });
+        }
+
+        function createNewFolder() {
+            const name = prompt("Folder Name:");
+            if (!name) return;
+            projectData.folders.push({ id: crypto.randomUUID(), name, assets: [] });
+            saveHistory();
+            renderFolders();
+            triggerSave();
+        }
+
+        function renderFolders() {
+            const list = document.getElementById('folder-list');
+            list.innerHTML = '';
+            projectData.folders.forEach(f => {
+                const div = document.createElement('div');
+                div.className = `folder-item flex items-center justify-between p-2 rounded cursor-pointer border border-transparent hover:bg-slate-800 transition-all ${f.id === projectData.activeFolderId ? 'active' : ''}`;
+                div.onclick = () => { projectData.activeFolderId = f.id; renderFolders(); renderAssets(); };
+                div.innerHTML = `<div class="flex items-center gap-2 overflow-hidden"><i data-lucide="folder" class="w-3.5 h-3.5 text-indigo-400"></i><span class="text-xs truncate text-slate-300">${f.name}</span></div>`;
+                list.appendChild(div);
+            });
+            lucide.createIcons();
+            renderAssets();
+        }
+
+        function renderAssets() {
+            const list = document.getElementById('asset-list');
+            const folder = projectData.folders.find(f => f.id === projectData.activeFolderId);
+            list.innerHTML = folder?.assets.length ? '' : '<div class="text-center py-10 text-slate-600 text-[10px] uppercase font-bold tracking-widest">No assets</div>';
+            folder?.assets.forEach(asset => {
+                const div = document.createElement('div');
+                div.className = "p-3 bg-slate-900 border border-slate-800 rounded-lg text-xs cursor-pointer hover:bg-indigo-900/20 mb-2";
+                div.innerHTML = `<div class="flex items-center justify-between"><span class="truncate font-semibold text-slate-300">${asset.filename}</span><i data-lucide="music" class="w-3 h-3 text-indigo-400"></i></div>`;
+                div.onclick = () => addAssetAtPlayhead(asset.id, asset.filename);
+                list.appendChild(div);
+            });
+            lucide.createIcons();
+        }
+
+        document.getElementById('play-btn').onclick = togglePlayback;
+        document.getElementById('file-input').onchange = async (e) => {
+            const file = e.target.files[0];
+            const folder = projectData.folders.find(f => f.id === projectData.activeFolderId);
+            const fd = new FormData(); fd.append('file', file);
+            const res = await fetch(`${API_BASE}/upload`, { method: 'POST', body: fd });
+            const asset = await res.json();
+            folder.assets.push({ id: asset.id, filename: file.name });
+            loadAudioBuffer(asset.id);
+            saveHistory();
+            renderAssets();
+            triggerSave();
+        };
+
+        window.onclick = (e) => { if (!contextMenu.contains(e.target)) contextMenu.style.display = 'none'; };
+        window.onload = init;
+    </script>
+</body>
+</html>
